@@ -118,29 +118,41 @@ void test_long_name_round_trip_to_wire(void)
     TEST_ASSERT_EQUAL_STRING(in.long_name, out.long_name);
 }
 
-void test_long_name_truncated_utf8_boundary_sanitized(void)
+// Issue #12551: a 4-byte emoji straddling the 24-byte cap must be dropped whole. Cutting it at the cap
+// left 2 of its bytes for sanitizeUtf8() to turn into "??", which every client then showed as the name.
+void test_long_name_truncated_utf8_boundary_cut_before_char(void)
 {
-    // Suffix the 24th byte with the start of a 4-byte emoji; truncation should
-    // leave the dangling bytes for sanitizeUtf8 to replace with '?'.
     char input[40] = {0};
-    memset(input, 'a', 22);              // 22 ASCII
+    memset(input, 'a', 22);
     input[22] = static_cast<char>(0xF0); // emoji lead byte at position 22
-    input[23] = static_cast<char>(0x9F); // continuation
-    input[24] = static_cast<char>(0xA4); // continuation - past the cap
-    input[25] = static_cast<char>(0x96); // continuation - past the cap
+    input[23] = static_cast<char>(0x9F);
+    input[24] = static_cast<char>(0xA4); // past the cap
+    input[25] = static_cast<char>(0x96); // past the cap
     input[26] = '\0';
     meshtastic_NodeInfoLite lite = meshtastic_NodeInfoLite_init_default;
     meshtastic_User u = makeUser(input, "u8");
     TypeConversions::CopyUserToNodeInfoLite(&lite, u);
-    // 24 bytes survive plus NUL. sanitizeUtf8 should have turned the dangling
-    // multi-byte head into '?' since its continuation bytes were chopped.
-    TEST_ASSERT_EQUAL_INT(24, (int)strlen(lite.long_name));
+    TEST_ASSERT_EQUAL_INT(22, (int)strlen(lite.long_name));
     for (int i = 0; i < 22; ++i)
         TEST_ASSERT_EQUAL_INT('a', lite.long_name[i]);
-    // The 4-byte sequence got truncated mid-codepoint; sanitizeUtf8 replaces
-    // any invalid lead/continuation byte with '?'.
-    TEST_ASSERT_EQUAL_INT('?', lite.long_name[22]);
-    TEST_ASSERT_EQUAL_INT('?', lite.long_name[23]);
+}
+
+// The report's own name: 21 ASCII bytes then U+1F4E1 (F0 9F 93 A1), 25 bytes in all.
+void test_long_name_issue_12551_example(void)
+{
+    meshtastic_NodeInfoLite lite = meshtastic_NodeInfoLite_init_default;
+    meshtastic_User u = makeUser("OASIS Netrunner Fijo \xF0\x9F\x93\xA1", "OAS");
+    TypeConversions::CopyUserToNodeInfoLite(&lite, u);
+    TEST_ASSERT_EQUAL_STRING("OASIS Netrunner Fijo ", lite.long_name);
+}
+
+// A name that already fits keeps its trailing multi-byte character.
+void test_long_name_fitting_emoji_kept(void)
+{
+    meshtastic_NodeInfoLite lite = meshtastic_NodeInfoLite_init_default;
+    meshtastic_User u = makeUser("OASIS Netrunner \xF0\x9F\x93\xA1", "OAS"); // 20 bytes
+    TypeConversions::CopyUserToNodeInfoLite(&lite, u);
+    TEST_ASSERT_EQUAL_STRING("OASIS Netrunner \xF0\x9F\x93\xA1", lite.long_name);
 }
 
 // ---------- wire decode width (decode-liberal, store-narrow) ------------------
@@ -548,7 +560,9 @@ void setup()
     RUN_TEST(test_long_name_exact_24_fits);
     RUN_TEST(test_long_name_truncates_when_too_long);
     RUN_TEST(test_long_name_round_trip_to_wire);
-    RUN_TEST(test_long_name_truncated_utf8_boundary_sanitized);
+    RUN_TEST(test_long_name_truncated_utf8_boundary_cut_before_char);
+    RUN_TEST(test_long_name_issue_12551_example);
+    RUN_TEST(test_long_name_fitting_emoji_kept);
     RUN_TEST(test_wire_decode_accepts_legacy_39_byte_long_name);
     RUN_TEST(test_wire_decode_rejects_name_beyond_wire_limit);
     RUN_TEST(test_short_name_passes_through);

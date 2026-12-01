@@ -207,7 +207,10 @@ void test_clamp_long_name_truncates_39_bytes()
     TEST_ASSERT_EQUAL_INT(MAX_LONG_NAME_BYTES, (int)strlen(buf));
 }
 
-void test_clamp_long_name_fixes_partial_rune_at_cut()
+// Issue #12551: clampLongName() (owner name via AdminModule/NodeDB) must cut before a character that
+// straddles MAX_LONG_NAME_BYTES. Cutting at the byte cap left a partial sequence that sanitizeUtf8()
+// turned into '?' bytes, so the name ended in "??" instead of just losing the character.
+void test_clamp_long_name_cuts_before_partial_rune()
 {
     // 22 ASCII then a 4-byte emoji straddling the 24-byte boundary
     char buf[40];
@@ -218,9 +221,40 @@ void test_clamp_long_name_fixes_partial_rune_at_cut()
     buf[25] = '\x99';
     buf[26] = '\0';
     clampLongName(buf);
+    TEST_ASSERT_EQUAL_INT(22, (int)strlen(buf));
+    TEST_ASSERT_NULL(strchr(buf, '?'));
+}
+
+void test_clamp_long_name_cuts_before_2byte_rune()
+{
+    // 23 ASCII then U+00E9 (C3 A9) whose second byte would be byte 25
+    char buf[40];
+    memset(buf, 'a', 23);
+    strcpy(buf + 23, "\xC3\xA9");
+    clampLongName(buf);
+    TEST_ASSERT_EQUAL_INT(23, (int)strlen(buf));
+}
+
+void test_clamp_long_name_keeps_rune_ending_at_cap()
+{
+    // 20 ASCII + a 4-byte emoji = exactly 24 bytes, then more text that must go
+    char buf[40];
+    memset(buf, 'a', 20);
+    strcpy(buf + 20, "\xF0\x9F\x8C\x99xyz");
+    clampLongName(buf);
     TEST_ASSERT_EQUAL_INT(24, (int)strlen(buf));
-    TEST_ASSERT_EQUAL_INT('?', buf[22]);
-    TEST_ASSERT_EQUAL_INT('?', buf[23]);
+    TEST_ASSERT_EQUAL_STRING("\xF0\x9F\x8C\x99", buf + 20);
+}
+
+// utf8CutLength() looks back at most 3 bytes: a run of stray continuation bytes is not a character to
+// keep whole, so it falls back to the plain byte cap and leaves the bytes to sanitizeUtf8().
+void test_utf8_cut_length_stray_continuations_fall_back_to_cap()
+{
+    char buf[40];
+    memset(buf, 'a', 18);
+    memset(buf + 18, '\x80', 10);
+    buf[28] = '\0';
+    TEST_ASSERT_EQUAL_INT(24, (int)utf8CutLength(buf, 24));
 }
 
 void setup()
@@ -257,7 +291,10 @@ void setup()
     RUN_TEST(test_clamp_long_name_short_unchanged);
     RUN_TEST(test_clamp_long_name_exact_cap_unchanged);
     RUN_TEST(test_clamp_long_name_truncates_39_bytes);
-    RUN_TEST(test_clamp_long_name_fixes_partial_rune_at_cut);
+    RUN_TEST(test_clamp_long_name_cuts_before_partial_rune);
+    RUN_TEST(test_clamp_long_name_cuts_before_2byte_rune);
+    RUN_TEST(test_clamp_long_name_keeps_rune_ending_at_cap);
+    RUN_TEST(test_utf8_cut_length_stray_continuations_fall_back_to_cap);
 
     exit(UNITY_END());
 }

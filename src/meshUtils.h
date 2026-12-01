@@ -81,6 +81,9 @@ float parseDecimalFloat(const char *s);
 // Ensures the result is null-terminated within bufSize. Returns true if any bytes were replaced.
 bool sanitizeUtf8(char *buf, size_t bufSize);
 
+// Length of str cut to at most maxBytes without splitting a UTF-8 character at the cut.
+size_t utf8CutLength(const char *str, size_t maxBytes);
+
 // Longest User.long_name content (bytes, excluding NUL) we store or transmit.
 // The wire decode buffer stays at 40 so names from senders built against the
 // older 39-byte limit still parse; everything we keep or send is clamped to
@@ -88,8 +91,8 @@ bool sanitizeUtf8(char *buf, size_t bufSize);
 #define MAX_LONG_NAME_BYTES 24
 
 // Clamp a long_name buffer (at least MAX_LONG_NAME_BYTES + 1 bytes) in-place
-// to MAX_LONG_NAME_BYTES bytes of content, fixing any partial UTF-8 sequence
-// left at the cut.
+// to MAX_LONG_NAME_BYTES bytes of content, cutting before a character that
+// would straddle the limit.
 void clampLongName(char *longName);
 
 // Is a received Waypoint still live? The clients send expire == 0 for "never expires" and expire == 1
