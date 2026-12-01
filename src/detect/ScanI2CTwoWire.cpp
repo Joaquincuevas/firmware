@@ -1,5 +1,6 @@
 #include "ScanI2CTwoWire.h"
 #include "configuration.h"
+#include "detect/AHT10Detection.h"
 #include "detect/DS248XDetection.h"
 #include "detect/INA219Detection.h"
 #include "detect/ScanI2C.h"
@@ -494,7 +495,7 @@ void ScanI2CTwoWire::scanPort(I2CPort port, uint8_t *address, uint8_t asize)
                 SCAN_SIMPLE_CASE(TSTC8_KB_V1_ADDR, STC8HKB, "STC8H KB", (uint8_t)addr.address);
                 SCAN_SIMPLE_CASE(TSTC8_KB_V2_ADDR, STC8HKB, "STC8H KB", (uint8_t)addr.address);
                 SCAN_SIMPLE_CASE(ST7567_ADDRESS, SCREEN_ST7567, "ST7567", (uint8_t)addr.address);
-#ifdef HAS_NCP5623
+#if defined(HAS_NCP5623) && (NCP5623_ADDR != AHT10_ADDR)
                 SCAN_SIMPLE_CASE(NCP5623_ADDR, NCP5623, "NCP5623", (uint8_t)addr.address);
 #endif
 #if defined(HAS_LP5562) && (LP5562_ADDR != MMC5983MA_ADDR)
@@ -584,8 +585,19 @@ void ScanI2CTwoWire::scanPort(I2CPort port, uint8_t *address, uint8_t asize)
                     break;
                 }
                 break;
-#ifndef HAS_NCP5623
-            case AHT10_ADDR: { // same as FocalTech FT6x06/FT6x36 touch controllers
+            case AHT10_ADDR: { // same as FocalTech FT6x06/FT6x36 touch controllers and the NCP5623 RGB LED driver
+#if defined(HAS_NCP5623) && (NCP5623_ADDR == AHT10_ADDR)
+                {
+                    // Read first: the FocalTech probe below writes register bytes, which the NCP5623 would take as LED commands
+                    const int bytesRead = i2cBus->requestFrom((uint8_t)addr.address, (uint8_t)1);
+                    const uint8_t status = (bytesRead == 1 && i2cBus->available()) ? i2cBus->read() : 0xFF;
+                    if (!isAhtStatusRead(bytesRead, status)) {
+                        logFoundDevice("NCP5623", (uint8_t)addr.address);
+                        type = NCP5623;
+                        break;
+                    }
+                }
+#endif
                 // An AHT has no register map and answers every read with its status byte, so FocalTech ID registers
                 // (vendor 0xA8, chip 0xA3) that read back different values can only be a touch controller
                 uint8_t vendor = 0, chip = 0;
@@ -599,7 +611,6 @@ void ScanI2CTwoWire::scanPort(I2CPort port, uint8_t *address, uint8_t asize)
                 type = AHT10;
                 break;
             }
-#endif
 #if !defined(M5STACK_UNITC6L)
             case INA_ADDR: // same as HM330X, ES7210 and SHT2X
             case INA_ADDR_ALTERNATE:
