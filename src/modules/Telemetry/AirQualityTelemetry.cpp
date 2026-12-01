@@ -11,6 +11,7 @@
 #include "NodeDB.h"
 #include "PowerFSM.h"
 #include "Router.h"
+#include "TelemetryEntryLayout.h"
 #include "TransmitHistory.h"
 #include "UnitConversions.h"
 #include "detect/ScanI2CTwoWire.h"
@@ -378,28 +379,23 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
     if (m.has_form_formaldehyde)
         entries.push_back("HCHO: " + String(m.form_formaldehyde) + "ppb");
 
-    // === Show first available metric on top-right of first line ===
-    if (!entries.empty()) {
-        String valueStr = entries.front();
-        int rightX = SCREEN_WIDTH - display->getStringWidth(valueStr);
-        display->drawString(rightX, currentY, valueStr);
-        entries.erase(entries.begin()); // Remove from queue
-    }
+    // === Lay entries out so no two overlap: first metric on the header line if it fits, then two columns ===
+    std::vector<int> widths;
+    for (const String &entry : entries)
+        widths.push_back(display->getStringWidth(entry));
+    const int columnGap = display->getStringWidth(" ");
+    const std::vector<TelemetryEntryRow> rows =
+        layoutTelemetryEntries(widths, display->getStringWidth(leftStr), SCREEN_WIDTH, columnGap);
 
-    // === Advance to next line for remaining telemetry entries ===
-    currentY += rowHeight;
-
-    // === Draw remaining entries in 2-column format (left and right) ===
-    for (size_t i = 0; i < entries.size(); i += 2) {
-        // Left column
-        display->drawString(x, currentY, entries[i]);
-
-        // Right column if it exists
-        if (i + 1 < entries.size()) {
-            int rightX = SCREEN_WIDTH / 2;
-            display->drawString(rightX, currentY, entries[i + 1]);
+    for (const TelemetryEntryRow &row : rows) {
+        if (&row == &rows.front()) {
+            if (row.right >= 0)
+                display->drawString(x + SCREEN_WIDTH - widths[row.right], currentY, entries[row.right]);
+        } else {
+            display->drawString(x, currentY, entries[row.left]);
+            if (row.right >= 0)
+                display->drawString(x + SCREEN_WIDTH / 2, currentY, entries[row.right]);
         }
-
         currentY += rowHeight;
     }
     graphics::drawCommonFooter(display, x, y);
